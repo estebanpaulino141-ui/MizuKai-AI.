@@ -279,15 +279,15 @@ async def on_message(message):
     ctx = await bot.get_context(message)
 
     # Las peticiones de imágenes se envían al generador, no al chat de texto.
-    if re.match(r"^(?:genera|generar|crea|crear|dibuja|dibujar|ilustra|haz|hacer)\\b", texto, re.IGNORECASE) and re.search(r"\\b(imagen|dibujo|ilustraci[oó]n)\\b", texto, re.IGNORECASE):
+    if re.match(r"^(?:genera|generar|crea|crear|dibuja|dibujar|ilustra|haz|hacer)\b", texto, re.IGNORECASE) and re.search(r"\b(imagen|dibujo|ilustraci[oó]n)\b", texto, re.IGNORECASE):
         prompt_imagen = re.sub(
-            r"^(?:genera|generar|crea|crear|dibuja|dibujar|ilustra|haz|hacer)\\b",
+            r"^(?:genera|generar|crea|crear|dibuja|dibujar|ilustra|haz|hacer)\b",
             "",
             texto,
             flags=re.IGNORECASE
         ).strip(" :,-")
         prompt_imagen = re.sub(
-            r"^(?:una?\\s+)?(?:imagen|dibujo|ilustraci[oó]n)(?:\\s+de)?\\s*",
+            r"^(?:una?\s+)?(?:imagen|dibujo|ilustraci[oó]n)(?:\s+de)?\s*",
             "",
             prompt_imagen,
             flags=re.IGNORECASE
@@ -296,7 +296,7 @@ async def on_message(message):
         return
 
     # Los videos todavía no están habilitados: no simular que se generaron.
-    if re.match(r"^(?:genera|generar|crea|crear|haz|hacer)\\b", texto, re.IGNORECASE) and re.search(r"\\b(video|vídeo)\\b", texto, re.IGNORECASE):
+    if re.match(r"^(?:genera|generar|crea|crear|haz|hacer)\b", texto, re.IGNORECASE) and re.search(r"\b(video|vídeo)\b", texto, re.IGNORECASE):
         await ctx.reply(
             "🎬 La generación de videos todavía no está conectada. "
             "Estoy preparando esa integración por separado para no usar "
