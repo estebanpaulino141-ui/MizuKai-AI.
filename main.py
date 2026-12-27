@@ -170,6 +170,47 @@ async def on_ready():
     print(f"Modelo de IA: {MODEL}")
     print("Sistemas iniciados correctamente.")
 
+ 
+@bot.event
+async def on_message(message):
+    if message.author.bot:
+        return
+
+    contenido = message.content.strip()
+    texto = None
+
+    # Permite llamar al bot por mención directa.
+    if bot.user and bot.user in message.mentions:
+        texto = re.sub(rf"<@!?{bot.user.id}>", "", contenido).strip()
+    else:
+        # Acepta Mizuki, mizuki o Mizu al principio del mensaje.
+        coincidencia = re.match(
+            r"^(?:mizuki|mizu)\b[\s,.:!?;—-]*(.*)$",
+            contenido,
+            flags=re.IGNORECASE
+        )
+        if coincidencia:
+            texto = coincidencia.group(1).strip()
+
+    if texto is None:
+        await bot.process_commands(message)
+        return
+
+    ctx = await bot.get_context(message)
+    prompt = f"""
+Eres Mizuki, una asistente de IA general, útil, natural y respetuosa.
+El usuario te ha llamado directamente por tu nombre y espera conversar.
+Responde sin exigir comandos. Si solo dice tu nombre o te saluda,
+salúdalo y pregúntale qué necesita.
+Ayuda especialmente con programación, aplicaciones Android y videojuegos 2D/3D.
+Prioriza herramientas gratuitas. Si no sabes algo, dilo y no inventes.
+Mantén temas de sexualidad en un nivel educativo y no explícito.
+
+MENSAJE DEL USUARIO:
+{texto or "El usuario te ha llamado por tu nombre."}
+"""
+    await consultar_ia(ctx, prompt)
+
 
 @bot.event
 async def on_command_error(ctx, error):
