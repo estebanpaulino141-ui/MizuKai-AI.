@@ -17,6 +17,8 @@ from google import genai
 
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+CLOUDFLARE_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID")
+CLOUDFLARE_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN")
 
 MODEL = "gemini-3.5-flash-lite"
 
@@ -98,6 +100,84 @@ async def consultar_ia(ctx, instrucciones):
                 "No pude consultar Gemini. "
                 "Revisa la consola de FadeHost."
             )
+
+
+async def generar_imagen(ctx, prompt):
+    """Genera una imagen con Cloudflare Workers AI y la envía a Discord."""
+    if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
+        await ctx.reply(
+            "La generación de imágenes aún no está configurada. "
+            "Faltan CLOUDFLARE_ACCOUNT_ID y CLOUDFLARE_API_TOKEN "
+            "en las variables del hosting."
+        )
+        return
+
+    prompt = prompt.strip()
+    if not prompt:
+        await ctx.reply("Dime qué imagen quieres que cree.")
+        return
+    if len(prompt) > 1800:
+        await ctx.reply("La descripción es demasiado larga. Usa menos de 1800 caracteres.")
+        return
+
+    url = (
+        "https://api.cloudflare.com/client/v4/accounts/"
+        f"{CLOUDFLARE_ACCOUNT_ID}/ai/run/"
+        "@cf/black-forest-labs/flux-1-schnell"
+    )
+    headers = {
+        "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
+        "Content-Type": "application/json"
+    }
+
+    try:
+        async with ctx.typing():
+            timeout = aiohttp.ClientTimeout(total=180)
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(
+                    url,
+                    headers=headers,
+                    json={"prompt": prompt, "steps": 4}
+                ) as response:
+                    if response.status != 200:
+                        detalle = (await response.text())[:500]
+                        print(f"Cloudflare image error {response.status}: {detalle}")
+                        if response.status == 429:
+                            raise ValueError("Se agotó el límite temporal de generación.")
+                        if response.status in (401, 403):
+                            raise ValueError("Cloudflare rechazó las credenciales o el acceso al modelo.")
+                        raise ValueError(f"El servicio de imágenes respondió HTTP {response.status}.")
+
+                    tipo = response.headers.get("Content-Type", "")
+                    if "image/" in tipo:
+                        imagen = await response.read()
+                        extension = "jpg" if "jpeg" in tipo else "png"
+                    else:
+                        datos = await response.json(content_type=None)
+                        resultado = datos.get("result", datos)
+                        imagen_b64 = resultado.get("image") or resultado.get("image_base64")
+                        if not imagen_b64:
+                            raise ValueError("El servicio no devolvió una imagen válida.")
+                        imagen = base64.b64decode(imagen_b64, validate=True)
+                        extension = "jpg"
+
+            if not imagen or len(imagen) > 8 * 1024 * 1024:
+                raise ValueError("La imagen está vacía o supera el límite de 8 MB.")
+
+            archivo = discord.File(
+                io.BytesIO(imagen),
+                filename=f"mizuki_imagen.{extension}"
+            )
+            await ctx.reply(
+                content=f"🎨 Aquí tienes tu imagen.\n**Descripción:** {prompt[:900]}",
+                file=archivo
+            )
+
+    except ValueError as error:
+        await ctx.reply(f"⚠️ {error}")
+    except Exception as error:
+        print(f"Error generando imagen: {error}")
+        await ctx.reply("No pude generar la imagen ahora. Revisa la consola del hosting.")
 
 
 # =====================================
@@ -197,6 +277,33 @@ async def on_message(message):
         return
 
     ctx = await bot.get_context(message)
+
+    # Las peticiones de imágenes se envían al generador, no al chat de texto.
+    if re.match(r"^(?:genera|generar|crea|crear|dibuja|dibujar|ilustra|haz|hacer)\\b", texto, re.IGNORECASE) and re.search(r"\\b(imagen|dibujo|ilustraci[oó]n)\\b", texto, re.IGNORECASE):
+        prompt_imagen = re.sub(
+            r"^(?:genera|generar|crea|crear|dibuja|dibujar|ilustra|haz|hacer)\\b",
+            "",
+            texto,
+            flags=re.IGNORECASE
+        ).strip(" :,-")
+        prompt_imagen = re.sub(
+            r"^(?:una?\\s+)?(?:imagen|dibujo|ilustraci[oó]n)(?:\\s+de)?\\s*",
+            "",
+            prompt_imagen,
+            flags=re.IGNORECASE
+        ).strip()
+        await generar_imagen(ctx, prompt_imagen)
+        return
+
+    # Los videos todavía no están habilitados: no simular que se generaron.
+    if re.match(r"^(?:genera|generar|crea|crear|haz|hacer)\\b", texto, re.IGNORECASE) and re.search(r"\\b(video|vídeo)\\b", texto, re.IGNORECASE):
+        await ctx.reply(
+            "🎬 La generación de videos todavía no está conectada. "
+            "Estoy preparando esa integración por separado para no usar "
+            "un servicio que pueda generar cargos inesperados."
+        )
+        return
+
     prompt = f"""
 Eres Mizuki, una asistente de IA general, útil, natural y respetuosa.
 El usuario te ha llamado directamente por tu nombre y espera conversar.
@@ -246,6 +353,13 @@ async def hola(ctx):
 
     await ctx.reply("¡Hola! Soy Mizuki 🤖")
 
+@bot.command(name="imagen")
+@commands.cooldown(1, 30, commands.BucketType.user)
+async def imagen(ctx, *, descripcion: str):
+    """Crea una imagen y la adjunta directamente en Discord."""
+    await generar_imagen(ctx, descripcion)
+
+
 
 @bot.command()
 async def pregunta(ctx, *, texto: str):
@@ -275,6 +389,9 @@ async def ayuda(ctx):
 📚 INTELIGENCIA ARTIFICIAL
 !hola
 !pregunta [pregunta]
+
+🎨 IMÁGENES
+!imagen [descripción] - Genera una imagen en Discord
 
 💻 PROGRAMACIÓN
 !programar [tarea]
