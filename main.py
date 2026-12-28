@@ -1,5 +1,6 @@
 import os
 import io
+import asyncio
 import zipfile
 import discord
 import aiohttp
@@ -70,6 +71,44 @@ async def enviar_texto(ctx, texto):
         await ctx.send(texto)
 
 
+def es_error_temporal_gemini(error):
+    """Identifica errores transitorios que pueden recuperarse con reintentos."""
+    codigo = getattr(error, "code", None) or getattr(error, "status_code", None)
+    texto = f"{codigo or ''} {type(error).__name__} {error}".lower()
+    indicadores = (
+        "503", "unavailable", "429", "resource_exhausted",
+        "500", "502", "504", "deadline exceeded",
+        "temporarily", "timeout", "timed out"
+    )
+    return any(indicador in texto for indicador in indicadores)
+
+
+async def generar_contenido_gemini(prompt):
+    """Ejecuta Gemini sin bloquear Discord y reintenta fallos temporales."""
+    ultimo_error = None
+
+    for intento in range(3):
+        try:
+            return await asyncio.to_thread(
+                ai.models.generate_content,
+                model=MODEL,
+                contents=prompt
+            )
+        except Exception as error:
+            ultimo_error = error
+            if not es_error_temporal_gemini(error) or intento == 2:
+                raise
+
+            espera = 2 ** (intento + 1)
+            print(
+                f"Gemini temporalmente no disponible. "
+                f"Reintento {intento + 1}/2 en {espera}s: {error}"
+            )
+            await asyncio.sleep(espera)
+
+    raise ultimo_error
+
+
 async def consultar_ia(ctx, instrucciones):
 
     if ai is None:
@@ -81,10 +120,7 @@ async def consultar_ia(ctx, instrucciones):
 
     async with ctx.typing():
         try:
-            response = ai.models.generate_content(
-                model=MODEL,
-                contents=instrucciones
-            )
+            response = await generar_contenido_gemini(instrucciones)
 
             respuesta = response.text
 
@@ -94,12 +130,21 @@ async def consultar_ia(ctx, instrucciones):
             await enviar_texto(ctx, respuesta)
 
         except Exception as error:
-            print(f"Error de Gemini: {error}")
+            print(f"Error de Gemini: {type(error).__name__}: {error}")
 
-            await ctx.reply(
-                "No pude consultar Gemini. "
-                "Revisa la consola de FadeHost."
-            )
+            if es_error_temporal_gemini(error):
+                mensaje = (
+                    "⏳ Gemini sigue teniendo mucha demanda. "
+                    "Lo intenté 3 veces, pero continúa ocupado. "
+                    "Espera un poco y vuelve a escribirme."
+                )
+            else:
+                mensaje = (
+                    "⚠️ No pude consultar Gemini. "
+                    "Revisa la consola del hosting para ver el error."
+                )
+
+            await ctx.reply(mensaje)
 
 
 async def generar_imagen(ctx, prompt):
@@ -726,7 +771,7 @@ de código. Debe ser autocontenido en un solo archivo index.html:
 '''
     async with ctx.typing():
         try:
-            response = ai.models.generate_content(model=MODEL, contents=prompt)
+            response = await generar_contenido_gemini(prompt)
             documento = (response.text or "").strip()
             documento = re.sub(r"^```(?:html)?\s*", "", documento, flags=re.IGNORECASE)
             documento = re.sub(r"\s*```$", "", documento)
@@ -750,7 +795,16 @@ de código. Debe ser autocontenido en un solo archivo index.html:
             )
         except Exception as error:
             print(f"Error generando aplicación web: {type(error).__name__}: {error}")
-            await ctx.reply("No pude generar la aplicación web. Revisa la consola del hosting.")
+            if es_error_temporal_gemini(error):
+                await ctx.reply(
+                    "⏳ Gemini sigue ocupado y no pudo generar la app "
+                    "después de 3 intentos. Espera un poco y vuelve a probar."
+                )
+            else:
+                await ctx.reply(
+                    "No pude generar la aplicación web. "
+                    "Revisa la consola del hosting."
+                )
 
 # =====================================
 # GENERADOR DE APLICACIONES ANDROID
