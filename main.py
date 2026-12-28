@@ -103,7 +103,7 @@ async def consultar_ia(ctx, instrucciones):
 
 
 async def generar_imagen(ctx, prompt):
-    """Genera una imagen con Cloudflare Workers AI y la envía a Discord."""
+    """Genera imágenes con FLUX.2 [dev] en Cloudflare Workers AI."""
     if not CLOUDFLARE_ACCOUNT_ID or not CLOUDFLARE_API_TOKEN:
         await ctx.reply(
             "La generación de imágenes aún no está configurada. "
@@ -120,63 +120,86 @@ async def generar_imagen(ctx, prompt):
         await ctx.reply("La descripción es demasiado larga. Usa menos de 1800 caracteres.")
         return
 
+    model_id = "@cf/black-forest-labs/flux-2-dev"
     url = (
         "https://api.cloudflare.com/client/v4/accounts/"
-        f"{CLOUDFLARE_ACCOUNT_ID}/ai/run/"
-        "@cf/black-forest-labs/flux-1-schnell"
+        f"{CLOUDFLARE_ACCOUNT_ID}/ai/run/{model_id}"
     )
     headers = {
-        "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}",
-        "Content-Type": "application/json"
+        "Authorization": f"Bearer {CLOUDFLARE_API_TOKEN}"
     }
 
     try:
         async with ctx.typing():
-            timeout = aiohttp.ClientTimeout(total=180)
+            # FLUX.2 [dev] requiere multipart/form-data, no JSON.
+            datos_form = aiohttp.FormData()
+            datos_form.add_field("prompt", prompt)
+            datos_form.add_field("steps", "25")
+            datos_form.add_field("width", "1024")
+            datos_form.add_field("height", "1024")
+
+            timeout = aiohttp.ClientTimeout(total=300)
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.post(
                     url,
                     headers=headers,
-                    json={"prompt": prompt, "steps": 4}
+                    data=datos_form
                 ) as response:
+                    tipo = response.headers.get("Content-Type", "").lower()
                     if response.status != 200:
-                        detalle = (await response.text())[:500]
-                        print(f"Cloudflare image error {response.status}: {detalle}")
+                        detalle = (await response.text())[:700]
+                        print(f"Cloudflare FLUX.2 dev error {response.status}: {detalle}")
                         if response.status == 429:
-                            raise ValueError("Se agotó el límite temporal de generación.")
+                            raise ValueError("Cloudflare limitó temporalmente las solicitudes. Espera un poco e inténtalo de nuevo.")
                         if response.status in (401, 403):
-                            raise ValueError("Cloudflare rechazó las credenciales o el acceso al modelo.")
+                            raise ValueError("Cloudflare rechazó las credenciales o el permiso para Workers AI.")
+                        if response.status == 400:
+                            raise ValueError("Cloudflare rechazó los parámetros enviados a FLUX.2 dev. Revisa la consola del hosting.")
                         raise ValueError(f"El servicio de imágenes respondió HTTP {response.status}.")
 
-                    tipo = response.headers.get("Content-Type", "")
                     if "image/" in tipo:
                         imagen = await response.read()
                         extension = "jpg" if "jpeg" in tipo else "png"
                     else:
-                        datos = await response.json(content_type=None)
-                        resultado = datos.get("result", datos)
-                        imagen_b64 = resultado.get("image") or resultado.get("image_base64")
+                        resultado_json = await response.json(content_type=None)
+                        if resultado_json.get("success") is False:
+                            errores = resultado_json.get("errors") or []
+                            detalle = "; ".join(
+                                str(e.get("message", e)) for e in errores[:3]
+                            )
+                            raise ValueError(
+                                "Cloudflare no pudo generar la imagen."
+                                + (f" Detalle: {detalle[:350]}" if detalle else "")
+                            )
+
+                        resultado = resultado_json.get("result") or resultado_json
+                        imagen_b64 = (
+                            resultado.get("image")
+                            or resultado.get("image_base64")
+                        )
                         if not imagen_b64:
-                            raise ValueError("El servicio no devolvió una imagen válida.")
+                            print(f"Respuesta inesperada de FLUX.2 dev: {str(resultado_json)[:700]}")
+                            raise ValueError("Cloudflare no devolvió una imagen válida.")
+
                         imagen = base64.b64decode(imagen_b64, validate=True)
-                        extension = "jpg"
+                        extension = "png"
 
             if not imagen or len(imagen) > 8 * 1024 * 1024:
                 raise ValueError("La imagen está vacía o supera el límite de 8 MB.")
 
             archivo = discord.File(
                 io.BytesIO(imagen),
-                filename=f"mizuki_imagen.{extension}"
+                filename=f"mizuki_flux2dev.{extension}"
             )
             await ctx.reply(
-                content=f"🎨 Aquí tienes tu imagen.\n**Descripción:** {prompt[:900]}",
+                content=f"🎨 **Imagen creada con FLUX.2 [dev]**\n**Descripción:** {prompt[:900]}",
                 file=archivo
             )
 
     except ValueError as error:
         await ctx.reply(f"⚠️ {error}")
     except Exception as error:
-        print(f"Error generando imagen: {error}")
+        print(f"Error generando imagen con FLUX.2 dev: {type(error).__name__}: {error}")
         await ctx.reply("No pude generar la imagen ahora. Revisa la consola del hosting.")
 
 
