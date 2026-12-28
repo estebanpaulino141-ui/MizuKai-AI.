@@ -424,6 +424,9 @@ async def ayuda(ctx):
 !explicar [código]
 !depurar [error o código]
 
+🌐 APLICACIONES WEB
+!appweb [idea] - Crea y adjunta un HTML funcional
+
 📱 ANDROID
 !crearapp [idea]
 
@@ -684,6 +687,70 @@ Investiga este código o error:
 
     await consultar_ia(ctx, prompt)
 
+
+# =====================================
+# GENERADOR DE APLICACIONES WEB
+# =====================================
+
+@bot.command(name="appweb")
+@commands.cooldown(1, 20, commands.BucketType.user)
+async def appweb(ctx, *, idea: str):
+    """Genera una aplicación web autocontenida y la adjunta como HTML."""
+    if ai is None:
+        await ctx.reply("La IA todavía no está configurada. Revisa GEMINI_API_KEY.")
+        return
+
+    idea = idea.strip()
+    if not idea:
+        await ctx.reply("Describe qué aplicación web quieres crear.")
+        return
+    if len(idea) > 1800:
+        await ctx.reply("La descripción es demasiado larga. Usa menos de 1800 caracteres.")
+        return
+
+    prompt = f'''
+Eres un desarrollador frontend senior. Crea una aplicación web funcional
+basada en esta idea: {idea}
+
+Entrega ÚNICAMENTE el documento HTML completo, sin Markdown ni bloques
+de código. Debe ser autocontenido en un solo archivo index.html:
+- Incluye HTML, CSS y JavaScript dentro del documento.
+- Diseño profesional, adaptable a móvil y escritorio.
+- Interfaz accesible, botones funcionales y estados vacíos claros.
+- No uses frameworks, compiladores, dependencias externas ni claves API.
+- No inventes conexiones a servicios externos.
+- Evita eval(), Function(), scripts remotos y código que descargue o
+  ejecute archivos.
+- Incluye metadatos, etiquetas semánticas y manejo básico de errores.
+- Devuelve código válido desde DOCTYPE html hasta el cierre de html.
+'''
+    async with ctx.typing():
+        try:
+            response = ai.models.generate_content(model=MODEL, contents=prompt)
+            documento = (response.text or "").strip()
+            documento = re.sub(r"^```(?:html)?\s*", "", documento, flags=re.IGNORECASE)
+            documento = re.sub(r"\s*```$", "", documento)
+            inicio = documento.lower().find("<!doctype html>")
+            if inicio < 0:
+                inicio = documento.lower().find("<html")
+            if inicio > 0:
+                documento = documento[inicio:]
+
+            if not documento or "<html" not in documento.lower():
+                await ctx.reply("La IA no devolvió un documento HTML válido. Prueba describiendo la app con más detalle.")
+                return
+            if len(documento.encode("utf-8")) > 7 * 1024 * 1024:
+                await ctx.reply("El HTML generado supera el límite permitido.")
+                return
+
+            archivo = discord.File(io.BytesIO(documento.encode("utf-8")), filename="index.html")
+            await ctx.reply(
+                content="🌐 **Tu aplicación web está lista.** Descarga el archivo index.html y ábrelo en el navegador.",
+                file=archivo
+            )
+        except Exception as error:
+            print(f"Error generando aplicación web: {type(error).__name__}: {error}")
+            await ctx.reply("No pude generar la aplicación web. Revisa la consola del hosting.")
 
 # =====================================
 # GENERADOR DE APLICACIONES ANDROID
